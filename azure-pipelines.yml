@@ -41,7 +41,7 @@ steps:
       arguments: '--no-build --configuration $(buildConfiguration) -- seed-admin'
     env:
       ConnectionStrings__DefaultConnection: $(EmplyoDbConnectionString)
-      EMPLYO_ADMIN_EMAIL: $(saikumar9874563210gmail.onmicrosoft.com)
+      EMPLYO_ADMIN_EMAIL: $(saikumar987456321@gmail.onmicrosoft.com)
       EMPLYO_ADMIN_PASSWORD: $(Lucky@96184863498)
 
   # Publish the web application
