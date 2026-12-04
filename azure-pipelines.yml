@@ -1,7 +1,3 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
 
 trigger:
   - main
@@ -35,6 +31,19 @@ steps:
       projects: 'Emplyo.sln'
       arguments: '--configuration $(buildConfiguration) --no-restore'
 
+  # One-time database migration and administrator provisioning
+  - task: DotNetCoreCLI@2
+    displayName: 'Provision initial administrator'
+    condition: and(succeeded(), eq(variables['RunAdminProvisioning'], 'true'))
+    inputs:
+      command: 'run'
+      projects: 'src/Emplyo.Web/Emplyo.Web.csproj'
+      arguments: '--no-build --configuration $(buildConfiguration) -- seed-admin'
+    env:
+      ConnectionStrings__DefaultConnection: $(EmplyoDbConnectionString)
+      EMPLYO_ADMIN_EMAIL: $(saikumar9874563210_gmail.com#EXT#@saikumar9874563210gmail.onmicrosoft.com )
+      EMPLYO_ADMIN_PASSWORD: $(Lucky@96184863498)
+
   # Publish the web application
   - task: DotNetCoreCLI@2
     displayName: 'Publish Emplyo.Web'
@@ -62,4 +71,3 @@ steps:
     inputs:
       targetPath: '$(Build.ArtifactStagingDirectory)/Emplyo.Web.zip'
       artifact: 'Emplyo-Web'
-
