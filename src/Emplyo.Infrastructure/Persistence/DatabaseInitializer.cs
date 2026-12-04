@@ -1,3 +1,4 @@
+
 using Emplyo.Domain.Entities;
 using Emplyo.Domain.Enums;
 using Emplyo.Domain.ValueObjects;
@@ -17,8 +18,11 @@ public class DatabaseInitializer
     private readonly RoleManager<IdentityRole> _roleManager;
     private readonly ILogger<DatabaseInitializer> _logger;
 
-    public DatabaseInitializer(AppDbContext db, UserManager<ApplicationUser> userManager,
-        RoleManager<IdentityRole> roleManager, ILogger<DatabaseInitializer> logger)
+    public DatabaseInitializer(
+        AppDbContext db,
+        UserManager<ApplicationUser> userManager,
+        RoleManager<IdentityRole> roleManager,
+        ILogger<DatabaseInitializer> logger)
     {
         _db = db;
         _userManager = userManager;
@@ -51,17 +55,28 @@ public class DatabaseInitializer
         {
             if (!await _db.AppSettings.AnyAsync(s => s.Key == key, ct))
             {
-                _db.AppSettings.Add(new AppSetting { Key = key, Value = value, Description = description });
+                _db.AppSettings.Add(new AppSetting
+                {
+                    Key = key,
+                    Value = value,
+                    Description = description
+                });
             }
         }
+
         await _db.SaveChangesAsync(ct);
     }
 
     /// <summary>
-    /// Provisions the initial administrator. Will not overwrite an existing account with
-    /// the same email and will not create a second administrator if one already exists.
+    /// Provisions the initial administrator. Resets the password for the
+    /// configured existing account and ensures it has the Administrator role.
+    /// Does not reset another administrator's password.
     /// </summary>
-    public async Task<(bool Created, string Message)> EnsureAdministratorAsync(string email, string password, string displayName, CancellationToken ct = default)
+    public async Task<(bool Created, string Message)> EnsureAdministratorAsync(
+        string email,
+        string password,
+        string displayName,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
             return (false, "Administrator email and password are required.");
@@ -69,39 +84,109 @@ public class DatabaseInitializer
         await EnsureRolesAsync(ct);
 
         var existingUser = await _userManager.FindByEmailAsync(email);
-        if (existingUser is not null)
-            return (false, $"A user with email '{email}' already exists. No changes were made.");
 
-        var admins = await _userManager.GetUsersInRoleAsync("Administrator");
-        if (admins.Count > 0)
-            return (false, "An administrator account already exists. Provisioning was skipped to avoid duplicate privileged accounts.");
+        if (existingUser is not null)
+        {
+            var admins = await _userManager.GetUsersInRoleAsync("Administrator");
+
+            if (admins.Any(a => a.Id != existingUser.Id))
+            {
+                return (false,
+                    "Another administrator already exists. Password reset skipped.");
+            }
+
+            var token = await _userManager.GeneratePasswordResetTokenAsync(existingUser);
+
+            var resetResult = await _userManager.ResetPasswordAsync(
+                existingUser, token, password);
+
+            if (!resetResult.Succeeded)
+            {
+                return (false,
+                    "Failed to reset administrator password: " +
+                    string.Join("; ", resetResult.Errors.Select(e => e.Description)));
+            }
+
+            existingUser.EmailConfirmed = true;
+            existingUser.IsActive = true;
+
+            var updateResult = await _userManager.UpdateAsync(existingUser);
+
+            if (!updateResult.Succeeded)
+            {
+                return (false,
+                    "Failed to update administrator: " +
+                    string.Join("; ", updateResult.Errors.Select(e => e.Description)));
+            }
+
+            if (!await _userManager.IsInRoleAsync(existingUser, "Administrator"))
+            {
+                var roleResult = await _userManager.AddToRoleAsync(
+                    existingUser, "Administrator");
+
+                if (!roleResult.Succeeded)
+                {
+                    return (false,
+                        "Password reset, but role assignment failed: " +
+                        string.Join("; ", roleResult.Errors.Select(e => e.Description)));
+                }
+            }
+
+            _logger.LogInformation(
+                "Existing administrator password reset successfully.");
+
+            return (false, "Existing administrator password reset successfully.");
+        }
+
+        var existingAdmins = await _userManager.GetUsersInRoleAsync("Administrator");
+
+        if (existingAdmins.Count > 0)
+        {
+            return (false,
+                "An administrator account already exists. Provisioning was skipped to avoid duplicate privileged accounts.");
+        }
 
         var user = new ApplicationUser
         {
             UserName = email,
             Email = email,
             EmailConfirmed = true,
-            DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Administrator" : displayName,
+            DisplayName = string.IsNullOrWhiteSpace(displayName)
+                ? "Administrator"
+                : displayName,
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow
         };
 
         var result = await _userManager.CreateAsync(user, password);
-        if (!result.Succeeded)
-            return (false, "Failed to create administrator: " + string.Join("; ", result.Errors.Select(e => e.Description)));
 
-        await _userManager.AddToRoleAsync(user, "Administrator");
+        if (!result.Succeeded)
+        {
+            return (false,
+                "Failed to create administrator: " +
+                string.Join("; ", result.Errors.Select(e => e.Description)));
+        }
+
+        var addRoleResult = await _userManager.AddToRoleAsync(user, "Administrator");
+
+        if (!addRoleResult.Succeeded)
+        {
+            return (false,
+                "Administrator created, but role assignment failed: " +
+                string.Join("; ", addRoleResult.Errors.Select(e => e.Description)));
+        }
+
         _logger.LogInformation("Initial administrator account provisioned.");
+
         return (true, "Administrator account created successfully.");
     }
 
     /// <summary>
-    /// Seeds fictional development data for a small company: 20 employees across five
-    /// departments with staggered hire dates, mixed employment types, an open leave
-    /// request, an employee currently on leave, a completed offboarding, and onboarding
-    /// tasks in progress. Idempotent: safe to run repeatedly. Never run in production.
+    /// Seeds fictional development data. Never run in production.
     /// </summary>
-    public async Task SeedDevelopmentDataAsync(string defaultPassword, CancellationToken ct = default)
+    public async Task SeedDevelopmentDataAsync(
+        string defaultPassword,
+        CancellationToken ct = default)
     {
         await EnsureRolesAsync(ct);
 
@@ -113,6 +198,7 @@ public class DatabaseInitializer
                 new Department { Name = "Customer Support", Description = "Customer inquiries and service levels" },
                 new Department { Name = "Finance", Description = "Accounting, payroll and reporting" },
                 new Department { Name = "Human Resources", Description = "People operations and recruitment" });
+
             await _db.SaveChangesAsync(ct);
         }
 
@@ -134,6 +220,7 @@ public class DatabaseInitializer
                 new Position { Title = "Accountant", DepartmentId = departments["Finance"].Id },
                 new Position { Title = "HR Manager", DepartmentId = departments["Human Resources"].Id },
                 new Position { Title = "HR Specialist", DepartmentId = departments["Human Resources"].Id });
+
             await _db.SaveChangesAsync(ct);
         }
 
@@ -146,10 +233,12 @@ public class DatabaseInitializer
                 new LeaveType { Name = "Sick Leave", IsPaid = true, DefaultAnnualEntitlement = 10, Description = "Paid days for illness and medical appointments." },
                 new LeaveType { Name = "Parental Leave", IsPaid = true, DefaultAnnualEntitlement = 5, Description = "Additional days for parental responsibilities." },
                 new LeaveType { Name = "Unpaid Leave", IsPaid = false, DefaultAnnualEntitlement = 0, Description = "Extended time away without pay, subject to approval." });
+
             await _db.SaveChangesAsync(ct);
         }
 
         var year = DateTime.UtcNow.Year;
+
         if (!await _db.Holidays.AnyAsync(h => h.Date.Year == year, ct))
         {
             _db.Holidays.AddRange(
@@ -157,14 +246,16 @@ public class DatabaseInitializer
                 new Holiday { Name = "Founders' Day", Date = new DateOnly(year, 4, 12), IsRecurringAnnually = true, Description = "Company anniversary, office closed" },
                 new Holiday { Name = "Summer Bank Holiday", Date = new DateOnly(year, 8, 24), IsRecurringAnnually = true, Description = "Public holiday" },
                 new Holiday { Name = "Year-end Closure", Date = new DateOnly(year, 12, 25), IsRecurringAnnually = true, Description = "Office closed through the end of December" });
+
             await _db.SaveChangesAsync(ct);
         }
 
         if (!await _db.Employees.AnyAsync(ct))
         {
-            var roster = new (string Number, string First, string Last, string? Phone, string Dept, string Position,
-                EmploymentStatus Status, EmploymentType Type, DateOnly HireDate, DateOnly? Termination,
-                string? Location, string? City, string? Country, decimal? Salary, string? EmergencyName)[]
+            var roster = new (string Number, string First, string Last, string? Phone,
+                string Dept, string Position, EmploymentStatus Status, EmploymentType Type,
+                DateOnly HireDate, DateOnly? Termination, string? Location, string? City,
+                string? Country, decimal? Salary, string? EmergencyName)[]
             {
                 ("EMP-0001", "Amina", "Yusuf", "202-555-0147", "Human Resources", "HR Manager", EmploymentStatus.Active, EmploymentType.FullTime, new DateOnly(2018, 3, 5), null, "Head Office", "Lisbon", "Portugal", 91250, "Karim Yusuf"),
                 ("EMP-0002", "Daniel", "Okafor", "202-555-0163", "Engineering", "Engineering Manager", EmploymentStatus.Active, EmploymentType.FullTime, new DateOnly(2019, 1, 14), null, "Head Office", null, null, 118400, "Ngozi Okafor"),
@@ -190,7 +281,9 @@ public class DatabaseInitializer
 
             foreach (var r in roster)
             {
-                if (await _db.Employees.AnyAsync(x => x.EmployeeNumber == r.Number, ct)) continue;
+                if (await _db.Employees.AnyAsync(x => x.EmployeeNumber == r.Number, ct))
+                    continue;
+
                 _db.Employees.Add(new Employee
                 {
                     EmployeeNumber = r.Number,
@@ -215,6 +308,7 @@ public class DatabaseInitializer
                     UpdatedAtUtc = DateTime.UtcNow
                 });
             }
+
             await _db.SaveChangesAsync(ct);
         }
 
@@ -231,26 +325,39 @@ public class DatabaseInitializer
 
         foreach (var (departmentName, managerNumber) in managerByDepartment)
         {
-            if (!employees.TryGetValue(managerNumber, out var head)) continue;
+            if (!employees.TryGetValue(managerNumber, out var head))
+                continue;
+
             var department = departments[departmentName];
+
             if (department.DepartmentHeadId != head.Id)
                 department.DepartmentHeadId = head.Id;
 
             var reports = await _db.Employees
-                .Where(e => e.DepartmentId == department.Id && e.Id != head.Id && e.ManagerId != head.Id)
+                .Where(e => e.DepartmentId == department.Id &&
+                            e.Id != head.Id &&
+                            e.ManagerId != head.Id)
                 .ToListAsync(ct);
-            foreach (var report in reports) report.ManagerId = head.Id;
+
+            foreach (var report in reports)
+                report.ManagerId = head.Id;
         }
+
         await _db.SaveChangesAsync(ct);
 
         var leaveTypes = await _db.LeaveTypes.ToDictionaryAsync(t => t.Name, ct);
         var now = DateTime.UtcNow;
+
         foreach (var employee in employees.Values)
         {
             foreach (var type in leaveTypes.Values)
             {
-                if (await _db.LeaveBalances.AnyAsync(b => b.EmployeeId == employee.Id && b.LeaveTypeId == type.Id && b.Year == year, ct))
+                if (await _db.LeaveBalances.AnyAsync(
+                    b => b.EmployeeId == employee.Id &&
+                         b.LeaveTypeId == type.Id &&
+                         b.Year == year, ct))
                     continue;
+
                 _db.LeaveBalances.Add(new LeaveBalance
                 {
                     EmployeeId = employee.Id,
@@ -261,6 +368,7 @@ public class DatabaseInitializer
                 });
             }
         }
+
         await _db.SaveChangesAsync(ct);
 
         await EnsureDemoUserAsync("admin@emplyo.local", "System Administrator", "Administrator", defaultPassword, ct);
@@ -275,6 +383,7 @@ public class DatabaseInitializer
         if (!await _db.Announcements.AnyAsync(ct))
         {
             var hrUser = await _userManager.FindByEmailAsync("hr@emplyo.local");
+
             _db.Announcements.AddRange(
                 new Announcement
                 {
@@ -296,28 +405,44 @@ public class DatabaseInitializer
                     CreatedByUserId = hrUser?.Id ?? "system",
                     CreatedByName = "Amina Yusuf"
                 });
+
             await _db.SaveChangesAsync(ct);
         }
 
         _logger.LogInformation("Development seed data ensured. Fictional data only.");
     }
 
-    private async Task EnsureDemoUserAsync(string email, string displayName, string role, string password,
-        CancellationToken ct, string? employeeNumber = null)
+    private async Task EnsureDemoUserAsync(
+        string email,
+        string displayName,
+        string role,
+        string password,
+        CancellationToken ct,
+        string? employeeNumber = null)
     {
         var user = await _userManager.FindByEmailAsync(email);
+
         if (user is null)
         {
             user = new ApplicationUser
             {
-                UserName = email, Email = email, EmailConfirmed = true,
-                DisplayName = displayName, IsActive = true, CreatedAtUtc = DateTime.UtcNow
+                UserName = email,
+                Email = email,
+                EmailConfirmed = true,
+                DisplayName = displayName,
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow
             };
+
             var result = await _userManager.CreateAsync(user, password);
+
             if (!result.Succeeded)
             {
-                _logger.LogWarning("Could not create demo user {Email}: {Errors}", email,
+                _logger.LogWarning(
+                    "Could not create demo user {Email}: {Errors}",
+                    email,
                     string.Join("; ", result.Errors.Select(e => e.Description)));
+
                 return;
             }
         }
@@ -327,7 +452,9 @@ public class DatabaseInitializer
 
         if (employeeNumber is not null)
         {
-            var employee = await _db.Employees.FirstOrDefaultAsync(e => e.EmployeeNumber == employeeNumber, ct);
+            var employee = await _db.Employees
+                .FirstOrDefaultAsync(e => e.EmployeeNumber == employeeNumber, ct);
+
             if (employee is not null && employee.UserId != user.Id)
             {
                 employee.UserId = user.Id;
@@ -336,13 +463,18 @@ public class DatabaseInitializer
         }
     }
 
-    private async Task SeedSampleLeaveAsync(Dictionary<string, LeaveType> leaveTypes,
-        Dictionary<string, Employee> employees, DateTime now, CancellationToken ct)
+    private async Task SeedSampleLeaveAsync(
+        Dictionary<string, LeaveType> leaveTypes,
+        Dictionary<string, Employee> employees,
+        DateTime now,
+        CancellationToken ct)
     {
-        if (employees.Count == 0) return;
+        if (employees.Count == 0)
+            return;
 
         var year = now.Year;
         var today = DateOnly.FromDateTime(now);
+
         var holidays = await _db.Holidays
             .Where(h => h.Date.Year == year)
             .Select(h => h.Date)
@@ -351,14 +483,26 @@ public class DatabaseInitializer
         var annual = leaveTypes["Annual Leave"];
         var sick = leaveTypes["Sick Leave"];
 
-        async Task AddRequestAsync(string employeeNumber, LeaveType type, DateOnly start, DateOnly end,
-            string reason, LeaveRequestStatus status, string? decisionBy, string? decisionComment)
+        async Task AddRequestAsync(
+            string employeeNumber,
+            LeaveType type,
+            DateOnly start,
+            DateOnly end,
+            string reason,
+            LeaveRequestStatus status,
+            string? decisionBy,
+            string? decisionComment)
         {
-            if (!employees.TryGetValue(employeeNumber, out var employee)) return;
-            if (await _db.LeaveRequests.AnyAsync(l => l.EmployeeId == employee.Id, ct)) return;
+            if (!employees.TryGetValue(employeeNumber, out var employee))
+                return;
+
+            if (await _db.LeaveRequests.AnyAsync(l => l.EmployeeId == employee.Id, ct))
+                return;
 
             var days = WorkingDayCalculator.CountWorkingDays(start, end, holidays);
-            if (days <= 0) return;
+
+            if (days <= 0)
+                return;
 
             _db.LeaveRequests.Add(new LeaveRequest
             {
@@ -379,7 +523,10 @@ public class DatabaseInitializer
             if (status == LeaveRequestStatus.Approved)
             {
                 var balance = await _db.LeaveBalances.FirstOrDefaultAsync(
-                    b => b.EmployeeId == employee.Id && b.LeaveTypeId == type.Id && b.Year == year, ct);
+                    b => b.EmployeeId == employee.Id &&
+                         b.LeaveTypeId == type.Id &&
+                         b.Year == year, ct);
+
                 if (balance is not null)
                 {
                     balance.Used += days;
@@ -388,19 +535,36 @@ public class DatabaseInitializer
             }
         }
 
-        await AddRequestAsync("EMP-0003", annual, NextWeekday(today.AddDays(4), DayOfWeek.Monday),
-            NextWeekday(today.AddDays(4), DayOfWeek.Monday).AddDays(4), "Family trip", LeaveRequestStatus.Approved,
+        await AddRequestAsync(
+            "EMP-0003", annual,
+            NextWeekday(today.AddDays(4), DayOfWeek.Monday),
+            NextWeekday(today.AddDays(4), DayOfWeek.Monday).AddDays(4),
+            "Family trip", LeaveRequestStatus.Approved,
             "Amina Yusuf", "Approved. Cover arranged with Jakub.");
-        await AddRequestAsync("EMP-0008", annual, today.AddDays(-1), today.AddDays(4),
-            "Extended leave agreed with your manager", LeaveRequestStatus.Approved, "Amina Yusuf", "Approved.");
-        await AddRequestAsync("EMP-0002", sick, NextWeekday(today.AddDays(6), DayOfWeek.Monday),
-            NextWeekday(today.AddDays(6), DayOfWeek.Monday).AddDays(1), "Medical appointment", LeaveRequestStatus.Pending,
-            null, null);
-        await AddRequestAsync("EMP-0013", annual, NextWeekday(today.AddDays(9), DayOfWeek.Wednesday),
-            NextWeekday(today.AddDays(9), DayOfWeek.Wednesday).AddDays(2), "University exams", LeaveRequestStatus.Pending,
-            null, null);
-        await AddRequestAsync("EMP-0010", annual, today.AddDays(-21), today.AddDays(-19),
-            "Long weekend", LeaveRequestStatus.Rejected, "Amina Yusuf",
+
+        await AddRequestAsync(
+            "EMP-0008", annual,
+            today.AddDays(-1), today.AddDays(4),
+            "Extended leave agreed with your manager",
+            LeaveRequestStatus.Approved, "Amina Yusuf", "Approved.");
+
+        await AddRequestAsync(
+            "EMP-0002", sick,
+            NextWeekday(today.AddDays(6), DayOfWeek.Monday),
+            NextWeekday(today.AddDays(6), DayOfWeek.Monday).AddDays(1),
+            "Medical appointment", LeaveRequestStatus.Pending, null, null);
+
+        await AddRequestAsync(
+            "EMP-0013", annual,
+            NextWeekday(today.AddDays(9), DayOfWeek.Wednesday),
+            NextWeekday(today.AddDays(9), DayOfWeek.Wednesday).AddDays(2),
+            "University exams", LeaveRequestStatus.Pending, null, null);
+
+        await AddRequestAsync(
+            "EMP-0010", annual,
+            today.AddDays(-21), today.AddDays(-19),
+            "Long weekend", LeaveRequestStatus.Rejected,
+            "Amina Yusuf",
             "Two engineers are already out that week. Please pick another week.");
 
         await _db.SaveChangesAsync(ct);
@@ -409,10 +573,10 @@ public class DatabaseInitializer
     private static DateOnly NextWeekday(DateOnly from, DayOfWeek target)
     {
         var date = from;
+
         while (date.DayOfWeek != target)
-        {
             date = date.AddDays(1);
-        }
+
         return date;
     }
 
@@ -421,6 +585,7 @@ public class DatabaseInitializer
         var employees = await _db.Employees
             .Where(e => e.EmploymentStatus == EmploymentStatus.Active)
             .ToListAsync(ct);
+
         var now = DateTime.UtcNow;
         var today = DateOnly.FromDateTime(now);
 
@@ -429,20 +594,41 @@ public class DatabaseInitializer
             for (var offset = 0; offset <= 10; offset++)
             {
                 var date = today.AddDays(-offset);
-                if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
-                if (offset == 0 && now.TimeOfDay < new TimeSpan(9, 5, 0)) continue; // Nobody has clocked in yet.
-                if (await _db.AttendanceRecords.AnyAsync(a => a.EmployeeId == employee.Id && a.WorkDate == date, ct)) continue;
 
-                var isRemoteFriday = employee.WorkLocation == "Remote" && date.DayOfWeek == DayOfWeek.Friday;
-                var arrivalOffset = isRemoteFriday ? employee.Id % 25 : (employee.Id * 7 + date.DayNumber) % 40 - 12;
-                var departureOffset = (employee.Id * 11 + date.DayNumber) % 35 - 10;
-                var clockIn = date.ToDateTime(new TimeOnly(9, 0), DateTimeKind.Utc).AddMinutes(arrivalOffset);
-                var clockOut = date.ToDateTime(new TimeOnly(17, 30), DateTimeKind.Utc).AddMinutes(departureOffset);
+                if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                    continue;
+
+                if (offset == 0 && now.TimeOfDay < new TimeSpan(9, 5, 0))
+                    continue;
+
+                if (await _db.AttendanceRecords.AnyAsync(
+                    a => a.EmployeeId == employee.Id && a.WorkDate == date, ct))
+                    continue;
+
+                var isRemoteFriday =
+                    employee.WorkLocation == "Remote" &&
+                    date.DayOfWeek == DayOfWeek.Friday;
+
+                var arrivalOffset = isRemoteFriday
+                    ? employee.Id % 25
+                    : (employee.Id * 7 + date.DayNumber) % 40 - 12;
+
+                var departureOffset =
+                    (employee.Id * 11 + date.DayNumber) % 35 - 10;
+
+                var clockIn = date.ToDateTime(
+                    new TimeOnly(9, 0), DateTimeKind.Utc).AddMinutes(arrivalOffset);
+
+                var clockOut = date.ToDateTime(
+                    new TimeOnly(17, 30), DateTimeKind.Utc).AddMinutes(departureOffset);
 
                 if (offset == 0)
                 {
-                    if (clockIn > now) clockIn = now.AddMinutes(-10);
-                    if (now.TimeOfDay < new TimeSpan(17, 35, 0)) clockOut = default;
+                    if (clockIn > now)
+                        clockIn = now.AddMinutes(-10);
+
+                    if (now.TimeOfDay < new TimeSpan(17, 35, 0))
+                        clockOut = default;
                 }
 
                 _db.AttendanceRecords.Add(new AttendanceRecord
@@ -453,18 +639,26 @@ public class DatabaseInitializer
                     ClockOutUtc = clockOut == default ? null : clockOut,
                     Status = isRemoteFriday
                         ? AttendanceStatus.Remote
-                        : clockIn.TimeOfDay > new TimeSpan(9, 10, 0) ? AttendanceStatus.Late : AttendanceStatus.Present
+                        : clockIn.TimeOfDay > new TimeSpan(9, 10, 0)
+                            ? AttendanceStatus.Late
+                            : AttendanceStatus.Present
                 });
             }
         }
+
         await _db.SaveChangesAsync(ct);
     }
 
-    private async Task SeedLifecycleAsync(Dictionary<string, Employee> employees, DateTime now, CancellationToken ct)
+    private async Task SeedLifecycleAsync(
+        Dictionary<string, Employee> employees,
+        DateTime now,
+        CancellationToken ct)
     {
-        if (employees.TryGetValue("EMP-0006", out var newHire) && !await _db.OnboardingTasks.AnyAsync(t => t.EmployeeId == newHire.Id, ct))
+        if (employees.TryGetValue("EMP-0006", out var newHire) &&
+            !await _db.OnboardingTasks.AnyAsync(t => t.EmployeeId == newHire.Id, ct))
         {
             var due = DateOnly.FromDateTime(now).AddDays(10);
+
             _db.OnboardingTasks.AddRange(
                 new OnboardingTask { EmployeeId = newHire.Id, Title = "Sign employment contract", Status = TaskItemStatus.Completed, DueDate = due.AddDays(-7), SortOrder = 1, CompletedAtUtc = now.AddDays(-5) },
                 new OnboardingTask { EmployeeId = newHire.Id, Title = "Collect identity documents", Description = "Passport or national ID, and tax number.", Status = TaskItemStatus.InProgress, DueDate = due.AddDays(-3), SortOrder = 2 },
@@ -472,7 +666,8 @@ public class DatabaseInitializer
                 new OnboardingTask { EmployeeId = newHire.Id, Title = "Schedule induction session", Status = TaskItemStatus.Pending, DueDate = due.AddDays(4), SortOrder = 4 });
         }
 
-        if (employees.TryGetValue("EMP-0020", out var leaver) && !await _db.OffboardingCases.AnyAsync(c => c.EmployeeId == leaver.Id, ct))
+        if (employees.TryGetValue("EMP-0020", out var leaver) &&
+            !await _db.OffboardingCases.AnyAsync(c => c.EmployeeId == leaver.Id, ct))
         {
             _db.OffboardingCases.Add(new OffboardingCase
             {
