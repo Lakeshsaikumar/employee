@@ -41,8 +41,8 @@ steps:
       arguments: '--no-build --configuration $(buildConfiguration) -- seed-admin'
     env:
       ConnectionStrings__DefaultConnection: $(EmplyoDbConnectionString)
-      EMPLYO_ADMIN_EMAIL: $(EMPLYO_ADMIN_EMAIL)
-      EMPLYO_ADMIN_PASSWORD: $(EMPLYO_ADMIN_PASSWORD)
+      EMPLYO_ADMIN_EMAIL: $(saikumar9874563210@gmail.com)
+      EMPLYO_ADMIN_PASSWORD: $(Emplyo#Admin2026X7)
 
   # Publish the web application
   - task: DotNetCoreCLI@2
