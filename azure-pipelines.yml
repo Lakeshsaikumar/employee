@@ -31,7 +31,7 @@ steps:
       projects: 'Emplyo.sln'
       arguments: '--configuration $(buildConfiguration) --no-restore'
 
-  # One-time database migration and administrator provisioning
+  # Run database migration and provision initial administrator
   - task: DotNetCoreCLI@2
     displayName: 'Provision initial administrator'
     condition: and(succeeded(), eq(variables['RunAdminProvisioning'], 'true'))
@@ -41,8 +41,8 @@ steps:
       arguments: '--no-build --configuration $(buildConfiguration) -- seed-admin'
     env:
       ConnectionStrings__DefaultConnection: $(EmplyoDbConnectionString)
-      EMPLYO_ADMIN_EMAIL: $(saikumar987456321@gmail.onmicrosoft.com)
-      EMPLYO_ADMIN_PASSWORD: $(Lucky@96184863498)
+      EMPLYO_ADMIN_EMAIL: $(EMPLYO_ADMIN_EMAIL)
+      EMPLYO_ADMIN_PASSWORD: $(EMPLYO_ADMIN_PASSWORD)
 
   # Publish the web application
   - task: DotNetCoreCLI@2
@@ -65,7 +65,7 @@ steps:
       archiveFile: '$(Build.ArtifactStagingDirectory)/Emplyo.Web.zip'
       replaceExistingArchive: true
 
-  # Save the deployment package
+  # Publish deployment artifact
   - task: PublishPipelineArtifact@1
     displayName: 'Publish deployment artifact'
     inputs:
