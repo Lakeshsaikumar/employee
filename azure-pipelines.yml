@@ -31,19 +31,6 @@ steps:
       projects: 'Emplyo.sln'
       arguments: '--configuration $(buildConfiguration) --no-restore'
 
-  # Run database migration and provision initial administrator
-  - task: DotNetCoreCLI@2
-    displayName: 'Provision initial administrator'
-    condition: and(succeeded(), eq(variables['RunAdminProvisioning'], 'true'))
-    inputs:
-      command: 'run'
-      projects: 'src/Emplyo.Web/Emplyo.Web.csproj'
-      arguments: '--no-build --configuration $(buildConfiguration) -- seed-admin'
-    env:
-      ConnectionStrings__DefaultConnection: $(EmplyoDbConnectionString)
-      EMPLYO_ADMIN_EMAIL: 'saikumar9874563210@gmail.com'
-      EMPLYO_ADMIN_PASSWORD: $(EmplyoAdminPassword)
-
   # Publish the web application
   - task: DotNetCoreCLI@2
     displayName: 'Publish Emplyo.Web'
