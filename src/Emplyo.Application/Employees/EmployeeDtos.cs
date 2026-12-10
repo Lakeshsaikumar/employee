@@ -39,7 +39,7 @@ public class EmployeeDetailDto
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
-    public string WorkEmail { get; set; } = string.Empty;
+    public string WorkEmail1 { get; set; } = string.Empty;
     public string? PhoneNumber { get; set; }
     public string? ProfilePhotoPath { get; set; }
     public int? DepartmentId { get; set; }
